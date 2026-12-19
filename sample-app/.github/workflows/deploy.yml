@@ -1,0 +1,25 @@
+name: Deploy sample after CI
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check server.mjs
+      - run: docker build -t deployops-sample:test .
+      - run: |
+          docker run -d --name sample -p 3000:3000 deployops-sample:test
+          curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://localhost:3000/health
+  deploy:
+    needs: test
+    runs-on: [self-hosted, deployops]
+    steps:
+      - name: Queue deployment from trusted local runner
+        shell: bash
+        env:
+          ADMIN_TOKEN: ${{ secrets.DEPLOYOPS_ADMIN_TOKEN }}
+          PROJECT_ID: ${{ vars.DEPLOYOPS_PROJECT_ID }}
+        run: |
+          [[ "$PROJECT_ID" =~ ^[0-9]+$ ]]
+          curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:3000/api/projects/$PROJECT_ID/deploy"

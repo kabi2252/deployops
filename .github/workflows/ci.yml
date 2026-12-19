@@ -1,0 +1,35 @@
+name: DeployOps CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/setup.mjs
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - name: Compose API smoke test
+        run: |
+          docker compose up -d
+          curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:3000/healthz
+          set -a
+          source .env
+          set +a
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/overview)" = 401
+          curl --fail -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:3000/api/overview
+          curl --fail -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"slug":"smoke-app","repo":"https://github.com/example/smoke-app"}' http://127.0.0.1:3000/api/projects
+          curl --fail http://127.0.0.1:3000/metrics
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop test stack
+        if: always()
+        run: docker compose down -v
